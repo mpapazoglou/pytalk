@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
+import readline
 from textual.app import App
 from textual.widgets import RichLog, Input
 from textual.validation import Function
 from textual.message import Message
+from textual.binding import Binding
 import os
 import json
 import socket
@@ -14,6 +16,11 @@ BUFSIZE = 4000
 
 class TalkApp(App):
 
+    BINDINGS = [
+        Binding('up','history("up")','Up'),
+        Binding('down','history("down")','Down'),
+    ]
+
     def __init__(self,myname=None,mcast_group='224.1.1.1',mcast_port=8181,ttl=10):
 
         App.__init__(self)
@@ -24,13 +31,21 @@ class TalkApp(App):
 
         self.mcast_group = mcast_group
         self.mcast_port = mcast_port
-        self.sock = socket.socket(socket.AF_INET,socket.SOCK_DGRAM,socket.IPPROTO_UDP)
-        self.sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
-        self.sock.setsockopt(socket.IPPROTO_IP,socket.IP_MULTICAST_TTL,ttl)
-        self.sock.bind((mcast_group,mcast_port))
-        mreq = struct.pack('4sl',socket.inet_aton(mcast_group),socket.INADDR_ANY)
-        self.sock.setsockopt(socket.IPPROTO_IP,socket.IP_ADD_MEMBERSHIP,mreq)
+
+        self.sender = socket.socket(socket.AF_INET,socket.SOCK_DGRAM,socket.IPPROTO_UDP)
+        ttl_bin = struct.pack('@i',ttl)
+        self.sender.setsockopt(socket.IPPROTO_IP,socket.IP_MULTICAST_TTL,ttl_bin)
+
+        self.receiver = socket.socket(socket.AF_INET,socket.SOCK_DGRAM,socket.IPPROTO_UDP)
+        self.receiver.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+        self.receiver.bind(('',mcast_port))
+        group_bin = socket.inet_pton(socket.AF_INET,mcast_group)
+        mreq = group_bin + struct.pack('=I',socket.INADDR_ANY)
+        self.receiver.setsockopt(socket.IPPROTO_IP,socket.IP_ADD_MEMBERSHIP,mreq)
         self.active = True
+        self.history = []
+        self.max_history = 100
+        self.current = 0
 
     def compose(self):
         yield RichLog(highlight=True,markup=True)
@@ -42,14 +57,19 @@ class TalkApp(App):
         if len(value)>self.max_message_size:
             value = value[:self.max_message_size]
 
+        self.history.append(value)
+        if len(self.history)>self.max_history:
+            self.history.pop(0)
+        self.current = 0 
+
         s = json.dumps({'name': self.myname, 'message': value}).encode('utf-8')
-        self.sock.sendto(s,(self.mcast_group,self.mcast_port))
+        self.sender.sendto(s,(self.mcast_group,self.mcast_port))
         self.query_one(Input).clear()
 
     def listener(self):
         goflag = True
         while goflag:
-            s = self.sock.recv(BUFSIZE).decode()
+            s = self.receiver.recv(BUFSIZE).decode()
             if (not self.active):
                 goflag = False
             self.call_from_thread(self.receive_message,s)
@@ -73,6 +93,19 @@ class TalkApp(App):
         self.text_input('[Bye]')
         time.sleep(.1)
         self.exit()
+
+    def action_history(self,action):
+        if action=='up':
+            if self.current>(-len(self.history)):
+                self.current -= 1
+        elif action=='down':
+            if self.current<0:
+                self.current += 1
+
+        self.query_one(Input).clear()
+        if self.current<0:
+            self.query_one(Input).insert_text_at_cursor(self.history[self.current])
+        
 
 def pytalk():
     aparser = argparse.ArgumentParser(description='Simple text-based chat/talk application')
