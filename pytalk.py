@@ -54,16 +54,20 @@ class TalkApp(App):
 
     def text_input(self,value):
         
-        if len(value)>self.max_message_size:
-            value = value[:self.max_message_size]
+        if value=='/help':
+            self.query_one(RichLog).write('press [bold]ctrl-q[/bold] to quit')
 
-        self.history.append(value)
-        if len(self.history)>self.max_history:
-            self.history.pop(0)
-        self.current = 0 
+        else:
+            if len(value)>self.max_message_size:
+                value = value[:self.max_message_size]
 
-        s = json.dumps({'name': self.myname, 'message': value}).encode('utf-8')
-        self.sender.sendto(s,(self.mcast_group,self.mcast_port))
+            self.history.append(value)
+            if len(self.history)>self.max_history:
+                self.history.pop(0)
+            self.current = 0 
+
+            s = json.dumps({'name': self.myname, 'message': value}).encode('utf-8')
+            self.sender.sendto(s,(self.mcast_group,self.mcast_port))
         self.query_one(Input).clear()
 
     def listener(self):
@@ -75,18 +79,25 @@ class TalkApp(App):
             self.call_from_thread(self.receive_message,s)
 
     def on_mount(self):
+        self.query_one(RichLog).can_focus=False
         self.query_one(Input).focus()
         self.worker = self.run_worker(self.listener,thread=True)
         self.text_input(['Hello'])
 
     def receive_message(self,message):
-        if (message is not None) and (message!='/quit'):
+        if (message is not None):
             msg = json.loads(message)
             if msg['name']==self.myname:
-                t = '[italic blue]%s: %s'%(msg['name'],msg['message'])
+                t0 = '[bold blue]%s'%(msg['name'])
             else:
-                t = '[bold green]%s: %s'%(msg['name'],msg['message'])
-            self.query_one(RichLog).write(t)
+                t0 = '[green]%s'%(msg['name'])
+            try:
+                self.query_one(RichLog).write('%s: %s'%(t0,msg['message']))
+            except:
+                self.query_one(RichLog).markup = False
+                self.query_one(RichLog).write('%s: %s'%(t0,msg['message']))
+                self.query_one(RichLog).markup = True
+    
 
     def action_quit(self):
         self.active = False
